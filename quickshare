@@ -14,20 +14,22 @@
 #   quickshare trust [add|remove NAME]  devices whose files are accepted without asking
 #   quickshare menu                everything above in an Omarchy menu (the bar's right click)
 #   quickshare doctor              check the setup and say how to fix what's missing
+#   quickshare update              update the plugin (keeping your edits if you like), then finish setup
 set -uo pipefail
 
 here=$(dirname "$(readlink -f "$0")")
-unit=quickshare-direct.service
-fast_helper=/usr/local/lib/omarchy-quickshare/quickshare-fastlink
-fast_dropin=/etc/systemd/system/quickshare-ap@.service.d/50-omarchy-fastlink.conf
+QS_DIR=$here
+# shellcheck source=lib/common.sh
+source "$here/lib/common.sh"
+unit=$QS_UNIT
 # The D-Bus policy quickshare-fastlink holds for about a second while a group starts.
 hold_policy=/etc/dbus-1/system.d/zz-quickshare-hold-group.conf
-env_file=$HOME/.config/quickshare-direct/env
+env_file=$QS_ENV_FILE
 trusted_file=$HOME/.config/quickshare-direct/trusted
 # Transfers from this size (MB) lower the headphones' bitrate ("off": never); see audio_guard.
 audio_file=$HOME/.config/quickshare-direct/audio
-audio_unit=quickshare-audio-guard.service
-cache_dir=${XDG_CACHE_HOME:-$HOME/.cache}/quickshare-direct
+audio_unit=$QS_AUDIO_UNIT
+cache_dir=$QS_CACHE_DIR
 state_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/quickshare
 # The send in progress, for the bar: {pid, title, detail, result, at}. Our notify-send shim
 # keeps title/detail up to date from quickshare-direct's own status notifications.
@@ -43,22 +45,23 @@ die() { echo "quickshare: $*" >&2; exit 1; }
 
 installed() { command -v quickshare-direct >/dev/null 2>&1; }
 receiving() { systemctl --user is-active --quiet "$unit"; }
-fast() { [[ -e $fast_dropin ]]; }
+fast() { fast_on; }
 send_pid() { jq -r '.pid // 0' "$send_state" 2>/dev/null || echo 0; }
 sending() { local p; p=$(send_pid); [[ $p != 0 ]] && kill -0 "$p" 2>/dev/null; }
 
 status() {
-  local inst=false recv=false fst=false snd=false
+  local inst=false recv=false fst=false snd=false setup
   installed && inst=true
   receiving && recv=true
   fast && fst=true
   sending && snd=true
+  setup=$(setup_state)
   # The bar watches the state file, which has to exist for that; a send that died without
   # clearing it (SIGKILL) is cleared here.
   if [[ ! -e $send_state ]] || { [[ $snd == false && $(send_pid) != 0 ]]; }; then
     set_send_state 0 "" "" ""
   fi
-  printf '{"installed":%s,"receiving":%s,"fast":%s,"sending":%s}\n' "$inst" "$recv" "$fst" "$snd"
+  printf '{"installed":%s,"receiving":%s,"fast":%s,"sending":%s,"setup":"%s"}\n' "$inst" "$recv" "$fst" "$snd" "$setup"
 }
 
 set_send_state() {
@@ -266,13 +269,10 @@ set_fast() {
   installed || die "quickshare-direct is not installed"
   case ${1:-} in
     on)
-      pkexec /bin/sh -c 'install -Dm755 "$1" "$3" && install -Dm644 "$2" "$4" && systemctl daemon-reload' sh \
-        "$here/system/quickshare-fastlink" "$here/system/quickshare-ap@.service.d/50-omarchy-fastlink.conf" \
-        "$fast_helper" "$fast_dropin" || die "not installed"
+      fast_install pkexec || die "not installed"
       echo "Wi-Fi Direct on: transfers keep this PC's Wi-Fi connected where the card allows it" ;;
     off)
-      pkexec /bin/sh -c 'rm -f "$1" "$2" && rmdir --ignore-fail-on-non-empty "${2%/*}" "${1%/*}"; systemctl daemon-reload' sh \
-        "$fast_helper" "$fast_dropin" || die "not removed"
+      fast_remove pkexec || die "not removed"
       echo "Wi-Fi Direct off: transfers use Bluetooth" ;;
     *) fast && echo on || echo off ;;
   esac
@@ -281,10 +281,11 @@ set_fast() {
 # Phones on their receive screen only announce themselves after hearing a "device nearby is
 # sharing" beacon (Samsung not at all without it), which quickshare-direct doesn't send; see
 # scripts/qs-beacon. Optional: without python-dbus/python-gobject sending works as before.
+# Runs with $QS_PYTHON, the system Python (see lib/common.sh).
 beacon_pid=
 beacon_on() {
-  python3 -I -c 'import dbus, gi' 2>/dev/null || return 0
-  python3 -I "$here/scripts/qs-beacon" "${1:-120}" >/dev/null 2>&1 &
+  have_beacon_deps || return 0
+  "$QS_PYTHON" -I "$here/scripts/qs-beacon" "${1:-120}" >/dev/null 2>&1 &
   beacon_pid=$!
 }
 beacon_off() {
@@ -423,6 +424,85 @@ for line in sys.stdin:
 # Senders whose transfers bin/notify-send accepts without asking, one device name per line (as the
 # phone calls itself, e.g. "Emanuel's Tab S9+"). Names aren't verified: anyone nearby can call
 # their phone the same.
+# CHANGELOG.md's sections for versions newer than $1, indented.
+changes_since() {
+  local line v show=0
+  [[ -f $here/CHANGELOG.md ]] || return 0
+  while IFS= read -r line; do
+    if [[ $line =~ ^##\ \[?v?([0-9][0-9.]*) ]]; then
+      v=${BASH_REMATCH[1]}
+      show=0
+      [[ -n $1 ]] && (( $(vercmp "$v" "$1") <= 0 )) || show=1
+    elif [[ $line == "## "* ]]; then
+      show=0 # Unreleased
+    fi
+    (( show )) && [[ -n $line ]] && printf '  %s\n' "$line"
+  done < "$here/CHANGELOG.md"
+  return 0
+}
+
+# quickshare update: pull the latest plugin, then run install.sh, so what lives outside this
+# folder follows too (fast mode's root-owned helper, the user units); `omarchy plugin update` stops
+# at the pull, and refuses outright when the folder has local edits. Those are kept or dropped, as
+# you choose; either way they're saved in `git stash list` first.
+update() {
+  local git=(git -C "$here") before edits choice stashed=0
+  [[ -d $here/.git ]] || die "this copy isn't a git checkout, so there's nothing to pull; reinstall it with the one-line installer in the README"
+  before=$(plugin_version)
+  echo "Checking for updates…"
+  "${git[@]}" fetch --quiet origin HEAD || die "couldn't reach $("${git[@]}" remote get-url origin)"
+  if [[ $("${git[@]}" rev-parse HEAD) == $("${git[@]}" rev-parse FETCH_HEAD) ]]; then
+    echo "Quick Share $before is the latest version."
+    [[ $(setup_state) == current ]] && return 0
+    echo "Its setup isn't finished yet, so running install.sh."
+    exec "$here/install.sh"
+  fi
+  "${git[@]}" merge-base --is-ancestor HEAD FETCH_HEAD ||
+    die "this copy has commits that aren't on GitHub; update it by hand: git -C '$here' pull --rebase"
+
+  if edits=$(local_edits); then
+    echo "You've changed these files in the plugin:"
+    sed 's/^ *[^ ]* */  /' <<<"$edits"
+    if [[ -t 0 && -t 1 ]]; then
+      choice=$(gum choose --header "Update anyway?" "Keep my changes on top of the update" \
+        "Drop my changes (saved in git stash)" "Cancel") || choice=Cancel
+    else
+      die "run \`quickshare update\` in a terminal to choose what happens to them"
+    fi
+    case $choice in
+      Keep*) stashed=1 ;;
+      Drop*) ;;
+      *) echo "Nothing changed."; return 1 ;;
+    esac
+    "${git[@]}" stash push --quiet -m "quickshare update from $before, $(date +%F)" || die "couldn't set your changes aside"
+    (( stashed )) || echo "Your changes are saved: git -C '$here' stash list"
+  fi
+
+  "${git[@]}" merge --ff-only --quiet FETCH_HEAD || die "couldn't fast-forward the plugin"
+  if command -v omarchy-plugin-validate >/dev/null && ! omarchy-plugin-validate "$here" >/dev/null; then
+    "${git[@]}" reset --hard --quiet ORIG_HEAD
+    (( stashed )) && "${git[@]}" stash pop --quiet
+    die "the new version failed Omarchy's plugin check; rolled back to $before"
+  fi
+  if (( stashed )); then
+    if "${git[@]}" stash apply --quiet 2>/dev/null; then
+      "${git[@]}" stash drop --quiet
+      echo "Your changes are back on top."
+    else
+      "${git[@]}" reset --hard --quiet HEAD
+      echo "Your changes clash with the update, so it's installed without them. They're saved:"
+      echo "  git -C '$here' stash show -p   (to see them; \`stash pop\` to reapply by hand)"
+    fi
+  fi
+
+  echo
+  echo "Updated Quick Share $before → $(plugin_version)"
+  changes_since "$before"
+  omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
+  echo
+  exec "$here/install.sh"
+}
+
 trust() {
   local name=${2:-}
   case ${1:-list} in
@@ -442,10 +522,13 @@ trust() {
 }
 
 # One line per part of the setup: ✓ fine, ! worth knowing, ✗ broken (with the fix). Exits 1 on any ✗.
+# doctor [--quiet]: check the setup; each ✗ comes with the command that fixes it. --quiet (used at
+# the end of install.sh) prints only what's wrong.
 doctor() {
-  local g='' y='' r='' n='' bad=0 v cc pid sta phy
+  local g='' y='' r='' n='' bad=0 quiet=0 v cc pid edits
+  [[ ${1:-} == --quiet ]] && quiet=1
   [[ -t 1 ]] && g=$'\e[32m' y=$'\e[33m' r=$'\e[31m' n=$'\e[0m'
-  pass() { printf '  %s✓%s %s\n' "$g" "$n" "$1"; }
+  pass() { (( quiet )) || printf '  %s✓%s %s\n' "$g" "$n" "$1"; }
   warn() { printf '  %s!%s %s\n' "$y" "$n" "$1"; }
   fail() { printf '  %s✗%s %s\n      fix: %s\n' "$r" "$n" "$1" "$2"; bad=1; }
 
@@ -454,6 +537,16 @@ doctor() {
     pass "quickshare-direct ${v:-installed}"
   else
     fail "quickshare-direct isn't installed" "$here/install.sh"
+  fi
+
+  case $(setup_state) in
+    current) pass "Set up for this version ($(plugin_version))" ;;
+    outdated) fail "The plugin was updated to $(plugin_version), but setup is still from $(setup_version)" "$here/install.sh" ;;
+    none) installed && warn "install.sh hasn't finished a run for this version yet ($here/install.sh)" ;;
+  esac
+  if edits=$(local_edits); then
+    warn "Local edits in the plugin, so \`omarchy plugin update\` can't update it (\`quickshare update\` can):"
+    sed 's/^ *[^ ]* */      /' <<<"$edits"
   fi
 
   if receiving; then
@@ -470,7 +563,7 @@ doctor() {
   if installed && ! systemctl is-enabled -q quickshare-bt-connectable.service 2>/dev/null; then
     fail "Bluetooth isn't kept connectable for phones" "sudo systemctl enable --now quickshare-bt-connectable"
   fi
-  if python3 -I -c 'import dbus, gi' 2>/dev/null; then
+  if have_beacon_deps; then
     pass "Sending wakes up phones on their receive screen"
   else
     warn "Sending can't wake up phones, so Samsung phones aren't found (sudo pacman -S python-dbus python-gobject)"
@@ -499,28 +592,16 @@ doctor() {
     fi
   fi
 
-  # Intel cards keep their own region ("phy#0 (self-managed)"), learned from nearby networks; the
-  # global one doesn't apply to them.
-  sta=$(iw dev 2>/dev/null | awk '/Interface/{i=$2} /type managed/{print i; exit}')
-  phy=$(cat "/sys/class/net/$sta/phy80211/name" 2>/dev/null)
-  cc=$(iw reg get 2>/dev/null | awk -v want="phy#${phy#phy}" '
-    $1 == want && /self-managed/ { s = 1; next } /^(global|phy#)/ { s = 0 }
-    s && /^country/ { sub(":", "", $2); print $2; exit }')
-  if [[ -n $cc ]]; then
-    pass "Wi-Fi region: $cc (set by the Wi-Fi card)"
-  else
-    cc=$(iw reg get 2>/dev/null | awk '/^global/ { g = 1; next } g && /^country/ { sub(":", "", $2); print $2; exit }')
-    if [[ -n $cc && $cc != 00 ]]; then
-      pass "Wi-Fi region: $cc"
-    else
-      warn "Wi-Fi region not set, so direct Wi-Fi stays on 2.4 GHz (sudo iw reg set XX, or $here/install.sh)"
-    fi
-  fi
+  cc=$(wifi_region)
+  case $cc in
+    *self) pass "Wi-Fi region: ${cc% *} (set by the Wi-Fi card)" ;;
+    ?*) pass "Wi-Fi region: ${cc% *}" ;;
+    *) warn "Wi-Fi region not set, so direct Wi-Fi stays on 2.4 GHz (sudo iw reg set XX, or $here/install.sh)" ;;
+  esac
 
-  if [[ $(iw phy 2>/dev/null) == *P2P-GO* ]]; then
-    if fast && ! { cmp -s "$here/system/quickshare-fastlink" "$fast_helper" &&
-      cmp -s "$here/system/quickshare-ap@.service.d/50-omarchy-fastlink.conf" "$fast_dropin"; }; then
-      fail "Fast Wi-Fi: its helper doesn't match this version of the plugin" "quickshare fast on"
+  if can_wifi_direct; then
+    if fast && ! fast_helper_current; then
+      fail "Fast Wi-Fi: its helper doesn't match this version of the plugin" "$here/install.sh"
     elif fast; then pass "Fast Wi-Fi: on"
     else warn "Fast Wi-Fi: off, transfers use Bluetooth (quickshare fast on)"; fi
     if [[ $(audio_threshold) == off ]]; then
@@ -596,6 +677,7 @@ menu() {
   if fast; then rows+=($'\U000f140b\tFast Wi-Fi: on (turn off)'); else rows+=($'\U000f140b\tFast Wi-Fi: off (turn on)'); fi
   rows+=($'\U000f0565\tTrusted devices…')
   rows+=($'\U000f04d9\tCheck setup')
+  rows+=($'\U000f06b0\tCheck for updates')
   choice=$(printf '%s\n' "${rows[@]}" | omarchy-menu-select "Quick Share" -- --width 400) || exit 0
   case $choice in
     "Cancel sending") cancel ;;
@@ -608,6 +690,7 @@ menu() {
     "Open Downloads") xdg-open "$(downloads_dir)" >/dev/null 2>&1 & ;;
     "Trusted devices…") trust_menu ;;
     "Check setup") omarchy-launch-floating-terminal-with-presentation "$here/quickshare doctor" ;;
+    "Check for updates") omarchy-launch-floating-terminal-with-presentation "$here/quickshare update" ;;
   esac
 }
 
@@ -624,6 +707,7 @@ case ${1:-status} in
   trust) shift; trust "$@" ;;
   downloads) xdg-open "$(downloads_dir)" >/dev/null 2>&1 & ;;
   menu) menu ;;
-  doctor) doctor ;;
-  *) sed -n '6,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  doctor) doctor "${2:-}" ;;
+  update) update ;;
+  *) sed -n '6,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

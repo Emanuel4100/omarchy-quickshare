@@ -33,6 +33,10 @@ BarWidget {
     : root.receiving ? glyphReady : glyphOff
 
   property bool installed: true
+  // install.sh hasn't run for this version (`quickshare status`'s "setup"): after `omarchy plugin
+  // update`, the parts outside the plugin folder (fast mode's root-owned helper, the user units)
+  // are still the old ones. Shown in the urgent color; a click finishes the setup.
+  property bool needsSetup: false
   property bool receiving: false
   property bool fast: false
   property bool incoming: false
@@ -61,6 +65,7 @@ BarWidget {
     var s
     try { s = JSON.parse(text) } catch (e) { return }
     root.installed = s.installed === true
+    root.needsSetup = root.installed && s.setup !== undefined && s.setup !== "current"
     root.receiving = s.receiving === true
     root.fast = s.fast === true
     if (!root.receiving) root.incoming = false
@@ -89,7 +94,8 @@ BarWidget {
     else if (!sendProc.running) sendProc.running = true
   }
 
-  // Not set up yet (added with `omarchy plugin add` only): run install.sh in a terminal.
+  // Not set up yet (added with `omarchy plugin add` only), or not for this version: run install.sh
+  // in a terminal.
   function runInstaller() {
     Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation", root.installerPath])
   }
@@ -162,6 +168,8 @@ BarWidget {
 
   function tooltip() {
     if (!root.installed) return "Quick Share isn't set up yet\nClick to install"
+    if (root.needsSetup && !root.busy)
+      return "Quick Share was updated: click to finish its setup\nMiddle: open Downloads · Right: menu"
     var head = root.sending ? (root.sendInfo.title || "Sending…") + (root.sendInfo.detail ? "\n" + root.sendInfo.detail : "")
       : root.incoming ? incomingText()
       : root.receiving ? "Quick Share: this PC can receive" : "Quick Share: receiving is off"
@@ -178,13 +186,15 @@ BarWidget {
     bar: root.bar
     text: root.glyph
     fontSize: Style.bar.iconFont
-    foreground: root.installed && (root.receiving || root.sending) && root.bar ? root.bar.barForeground : Color.muted
+    foreground: root.needsSetup && !root.busy ? Color.urgent
+      : root.installed && (root.receiving || root.sending) && root.bar ? root.bar.barForeground : Color.muted
     active: root.busy
     tooltipText: root.tooltip()
     onPressed: function(buttonCode) {
       if (!root.installed) root.runInstaller()
       else if (buttonCode === Qt.RightButton) root.openMenu()
       else if (buttonCode === Qt.MiddleButton) Quickshell.execDetached([root.helperPath, "downloads"])
+      else if (root.needsSetup && !root.busy) root.runInstaller()
       else root.send()
     }
   }
@@ -249,5 +259,5 @@ BarWidget {
   Timer { id: debounce; interval: 500; onTriggered: root.refresh() }
   Timer { id: logRestart; interval: 5000; onTriggered: logProc.running = true }
   // Faster while not set up, so the icon comes alive soon after install.sh finishes.
-  Timer { interval: root.installed ? 30000 : 5000; running: true; repeat: true; onTriggered: root.refresh() }
+  Timer { interval: root.installed && !root.needsSetup ? 30000 : 5000; running: true; repeat: true; onTriggered: root.refresh() }
 }

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 # qs-beacon [SECONDS]: send Quick Share's "a device nearby is sharing" Bluetooth beacon (service
 # data under 0xFE2C) for SECONDS (default 60), or until stopped with SIGTERM/SIGINT.
 #

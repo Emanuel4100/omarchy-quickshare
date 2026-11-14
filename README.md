@@ -17,7 +17,7 @@ The Quick Share protocol comes from [quickshare-direct](https://github.com/papsh
 curl -fsSL https://raw.githubusercontent.com/Emanuel4100/omarchy-quickshare/main/install.sh | bash
 ```
 
-You can run it again at any time. Steps that are already done are skipped, and it ends with a checklist of the whole setup.
+It checks what's already set up and shows you the plan before it changes anything. It asks its questions (your Wi-Fi region and whether to turn on fast mode) first, then asks for your sudo password once and does the rest. You can run it again at any time: only what's missing or out of date is redone. `install.sh --check` shows the plan without changing anything. Every command's output goes to `~/.cache/quickshare-direct/install.log`, and if a step fails, it tells you which one.
 
 <details>
 <summary>Or the Omarchy way, step by step</summary>
@@ -76,6 +76,7 @@ quickshare audio 100|off           # headphones' lower bitrate: from which size,
 quickshare trust                  # list, or: trust add|remove "Emanuel's Tab S9+"
 quickshare menu                   # the right-click menu
 quickshare doctor                 # check the setup
+quickshare update                 # update the plugin, then finish its setup
 quickshare status                 # {"installed":…,"receiving":…,"fast":…,"sending":…}
 ```
 
@@ -119,6 +120,9 @@ A phone on its Quick Share receive screen only announces itself once it hears a 
 
 Start with `quickshare doctor`, or right-click → **Check setup**. Each ✗ comes with the command that fixes it.
 
+- **The icon is red and says "click to finish its setup".** The plugin was updated but install.sh hasn't run since, so fast mode's helper and the headphone service are still the old ones. Click the icon, or run `quickshare update`.
+- **An install step failed.** The error names the step, and `~/.cache/quickshare-direct/install.log` has the full output. Fix it and run install.sh again; finished steps are skipped.
+
 - **The phone doesn't list this PC.** Receiving must be on (a filled icon) and Bluetooth must be on. On the phone, set Quick Share's visibility to *Everyone*.
 - **Accept never appears, and the transfer times out.** Doctor shows whether prompts are routed. Every notification the receiver sends is logged to `~/.cache/quickshare-direct/notify.log`.
 - **Sending says no phone was found.** The phone has to be on its Quick Share receive screen, visible to *Everyone*, with the screen on. Run `quickshare devices` while it is. It lists the phones the PC finds over Bluetooth, and, under *On this Wi-Fi network*, the ones announcing themselves on your network. quickshare-direct sends over Bluetooth only. A phone that shows up on the network but not over Bluetooth is a quickshare-direct limitation; please report it there with that output.
@@ -128,9 +132,13 @@ Start with `quickshare doctor`, or right-click → **Check setup**. Each ✗ com
 ## Update and uninstall
 
 ```bash
-omarchy plugin update emanuel.quickshare
+quickshare update                 # or right-click → Check for updates
 ~/.config/omarchy/plugins/emanuel.quickshare/install.sh --uninstall
 ```
+
+`quickshare update` pulls the new version, shows what changed, and runs install.sh. Some parts live outside the plugin folder: fast mode's helper, which runs as root from `/usr/local`, and the headphone service. Those only change when install.sh runs. If you've edited the plugin's files, it asks whether to keep your changes on top of the update or set them aside (they're kept in `git stash` either way).
+
+`omarchy plugin update` works too, but it stops after the pull and refuses to update when there are local edits. After it, the bar icon turns red until you click it to finish the setup.
 
 Uninstalling turns off fast mode and receiving, removes the prompt routing, the `quickshare` link and the Nautilus script, and then removes the plugin. It asks before it also removes the quickshare-direct package and its firewall rule.
 
