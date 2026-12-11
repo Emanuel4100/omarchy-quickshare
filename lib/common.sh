@@ -25,6 +25,12 @@ QS_FAST_DROPIN=/etc/systemd/system/quickshare-ap@.service.d/50-omarchy-fastlink.
 QS_FAST_HELPER_SRC=$QS_DIR/system/quickshare-fastlink
 QS_FAST_DROPIN_SRC=$QS_DIR/system/quickshare-ap@.service.d/50-omarchy-fastlink.conf
 
+# quickshare-direct's "Send with Quick Share" entry, which claims ~50 file types, and the pacman
+# hook that keeps it out so files don't open as a Quick Share send.
+QS_SEND_DESKTOP=/usr/share/applications/quickshare-direct-send.desktop
+QS_OPENWITH_HOOK=/etc/pacman.d/hooks/20-omarchy-quickshare-no-open-with.hook
+QS_OPENWITH_HOOK_SRC=$QS_DIR/system/20-omarchy-quickshare-no-open-with.hook
+
 # The system Python, never the first python3 on PATH: a mise/pyenv/conda python3 can't see the
 # python-dbus and python-gobject that pacman installs, and the beacon would be skipped silently.
 QS_PYTHON=/usr/bin/python3

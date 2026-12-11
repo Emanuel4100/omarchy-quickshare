@@ -97,7 +97,7 @@ bootstrap() {
 # The steps. Each has a title, check_<step> (no side effects; sets DETAIL; returns 0 done,
 # 1 to do, 2 nothing to do but worth a note) and do_<step>. ROOT lists the ones that use sudo.
 
-STEPS=(qsd firewall region prompts cli beacon nautilus receiver audio bar fast)
+STEPS=(qsd firewall region prompts cli beacon nautilus openwith receiver audio bar fast)
 declare -A TITLE=(
   [qsd]="quickshare-direct (the receiver)"
   [firewall]="Firewall"
@@ -106,12 +106,13 @@ declare -A TITLE=(
   [cli]="quickshare command"
   [beacon]="Waking up phones for sending"
   [nautilus]="Send from the file manager"
+  [openwith]="Files open in their own apps"
   [receiver]="Receiving"
   [audio]="Bluetooth headphones during transfers"
   [bar]="Bar icon"
   [fast]="Fast Wi-Fi transfers"
 )
-declare -A ROOT=([qsd]=1 [firewall]=1 [region]=1 [beacon]=1 [fast]=1)
+declare -A ROOT=([qsd]=1 [firewall]=1 [region]=1 [beacon]=1 [openwith]=1 [fast]=1)
 declare -A STATE=()
 DETAIL=
 
@@ -299,6 +300,25 @@ do_nautilus() {
   nautilus_script > "$QS_NAUTILUS_SCRIPT"
   chmod +x "$QS_NAUTILUS_SCRIPT"
   ok "Nautilus: right-click → Scripts → Send to phone (Quick Share)"
+}
+
+# quickshare-direct's "Send with Quick Share" entry claims ~50 file types, so a file with no other
+# app (zip, csv, xlsx, apk…) opened as a Quick Share send, from the file manager and from xdg-open.
+# A user-level Hidden= copy isn't enough: xdg-open falls back to the system entry. So the entry
+# is removed, and a pacman hook removes it again after every upgrade of the package.
+check_openwith() {
+  DETAIL="no \"Send with Quick Share\" in Open With or as a default app"
+  # cmp exits 2 when the hook is missing, which the plan would read as "nothing to do".
+  cmp -s "$QS_OPENWITH_HOOK_SRC" "$QS_OPENWITH_HOOK" && [[ ! -e $QS_SEND_DESKTOP ]] || return 1
+}
+do_openwith() {
+  run sudo install -Dm644 "$QS_OPENWITH_HOOK_SRC" "$QS_OPENWITH_HOOK"
+  if [[ -e $QS_SEND_DESKTOP ]]; then
+    run sudo rm -f "$QS_SEND_DESKTOP"
+    ! command -v update-desktop-database >/dev/null ||
+      run sudo update-desktop-database --quiet "${QS_SEND_DESKTOP%/*}"
+  fi
+  ok "files open in their own apps; send from the bar icon or right-click → Scripts"
 }
 
 # Running, and started with the current prompt routing (else it needs a restart).
@@ -530,6 +550,11 @@ uninstall() {
     sed -i '\|^PATH='"$QS_DIR"'/bin:|d' "$QS_ENV_FILE"
     [[ -s $QS_ENV_FILE ]] || { rm -f "$QS_ENV_FILE"; rmdir --ignore-fail-on-non-empty "${QS_ENV_FILE%/*}"; }
     ok "prompt routing removed from $QS_ENV_FILE"
+  fi
+  if [[ -e $QS_OPENWITH_HOOK ]]; then
+    sudo -v
+    run sudo rm -f "$QS_OPENWITH_HOOK"
+    ok "Open With hook removed (\"Send with Quick Share\" comes back when quickshare-direct is reinstalled)"
   fi
   rm -f "$QS_ICON_FILE" "$QS_NAUTILUS_SCRIPT"
   rm -rf "$QS_STATE_DIR"

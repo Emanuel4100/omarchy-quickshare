@@ -5,6 +5,7 @@ turns **Unreleased** into the next version.
 
 ## Unreleased
 
+- **Files no longer open as a Quick Share send.** quickshare-direct's *Send with Quick Share* entry claims ~50 file types, so a zip, csv, xlsx, apk and anything else with no other app opened as a send to the phone, and it crowded every Open With menu. install.sh removes the entry and adds a pacman hook that keeps it out after upgrades; `--uninstall` takes the hook away. Sending is unchanged: the bar icon, Nautilus' right-click → Scripts, `quickshare send`.
 - **`quickshare update`** (also right-click → *Check for updates*): pulls the latest plugin, then runs install.sh, so the parts outside the plugin folder are updated too (fast mode's root-owned helper, the headphone service). If you've edited the plugin's files, it asks whether to keep your changes on top of the update or set them aside. `omarchy plugin update` refuses to update when there are local edits.
 - **The bar says when setup is behind.** After `omarchy plugin update`, the icon turns the urgent color and the tooltip says *click to finish its setup*.
 - **Friendlier install.sh:** it shows what's already set up and what it will do before changing anything, asks its questions (Wi-Fi region, fast mode) first, then asks for the sudo password once. Steps are numbered, the output of every command goes to `~/.cache/quickshare-direct/install.log`, and a failure names the step that broke. The end shows only problems.

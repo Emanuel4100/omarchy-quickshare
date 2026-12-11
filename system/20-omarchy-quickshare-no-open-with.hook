@@ -1,0 +1,19 @@
+# Installed by emanuel.quickshare (install.sh); install.sh --uninstall removes it.
+#
+# quickshare-direct's "Send with Quick Share" entry claims ~50 file types, so any file with no
+# other app (zip, csv, xlsx, apk, tar…) opened as a Quick Share send. This keeps the entry out
+# after every install or upgrade of the package. Sending stays on the bar icon, Nautilus'
+# right-click → Scripts → Send to phone, and `quickshare send`.
+#
+# Runs before update-desktop-database.hook (hooks run in file-name order), so the MIME cache is
+# rebuilt without the entry.
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/share/applications/quickshare-direct-send.desktop
+
+[Action]
+Description = Keeping "Send with Quick Share" out of Open With (emanuel.quickshare)...
+When = PostTransaction
+Exec = /usr/bin/rm -f /usr/share/applications/quickshare-direct-send.desktop

@@ -43,6 +43,7 @@ If you only run the first command, the bar icon says *"isn't set up yet"*. Click
 | Command | Links `quickshare` into `~/.local/bin` | |
 | Sending | Installs `python-dbus` and `python-gobject`, for the Bluetooth beacon that wakes up the phone ([why](#sending)) | yes |
 | File manager | Adds **Send to phone (Quick Share)** to Nautilus' right-click → Scripts | |
+| Open With | Removes quickshare-direct's *Send with Quick Share* entry, which claims ~50 file types and so became the default app for any file with nothing else to open it (zip, csv, xlsx, apk…). A pacman hook in `/etc/pacman.d/hooks` keeps it out after package upgrades | yes |
 | Receiving | `systemctl --user enable --now quickshare-direct` | |
 | Headphones | Installs `quickshare-audio-guard.service` in `~/.config/systemd/user`; it runs alongside the receiver ([why](#bluetooth-headphones)) | |
 | Bar | `omarchy plugin enable emanuel.quickshare` | |
@@ -140,7 +141,7 @@ quickshare update                 # or right-click → Check for updates
 
 `omarchy plugin update` works too, but it stops after the pull and refuses to update when there are local edits. After it, the bar icon turns red until you click it to finish the setup.
 
-Uninstalling turns off fast mode and receiving, removes the prompt routing, the `quickshare` link and the Nautilus script, and then removes the plugin. It asks before it also removes the quickshare-direct package and its firewall rule.
+Uninstalling turns off fast mode and receiving, removes the prompt routing, the `quickshare` link, the Nautilus script and the Open With pacman hook, and then removes the plugin. It asks before it also removes the quickshare-direct package and its firewall rule.
 
 ## How it works
 
