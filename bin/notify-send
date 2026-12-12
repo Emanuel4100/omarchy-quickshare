@@ -8,8 +8,8 @@
 # (omarchy-menu-select) instead; everything else goes to the real notify-send.
 #
 # Also: transfers from trusted devices (`quickshare trust`) are accepted without
-# asking, a received file opens on click, and while `quickshare send` runs, its
-# status notifications are copied to $QS_SEND_STATE for the bar.
+# asking, a received file opens on click, a received picture goes on the clipboard, and while
+# `quickshare send` runs, its status notifications are copied to $QS_SEND_STATE for the bar.
 set -uo pipefail
 
 real=/usr/bin/notify-send
@@ -68,6 +68,43 @@ if [[ $summary == "Received from"* && -f $file ]]; then
   case ${file,,} in
     *.jpg | *.jpeg | *.png | *.webp | *.gif) args=(--hint="string:image-path:$file" "${args[@]}") ;;
   esac
+fi
+
+# A received picture also goes on the clipboard, ready for Ctrl+V (`quickshare clipboard off`
+# stops it). PNG is what apps paste most reliably (Chromium and Electron apps take nothing else),
+# so other formats are converted: turned upright, and without their EXIF data (the phone's GPS
+# position among it). A GIF stays a GIF, to keep it animated.
+copy_picture() {
+  local f=$1 type tmp='' code
+  [[ $(cat "$HOME/.config/quickshare-direct/clipboard" 2>/dev/null) != off ]] || return 1
+  command -v wl-copy >/dev/null || return 1
+  case ${f,,} in
+    *.png) type=image/png ;;
+    *.gif) type=image/gif ;;
+    *.jpg | *.jpeg | *.webp | *.heic | *.heif | *.avif | *.bmp | *.tif | *.tiff)
+      tmp=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/quickshare-clip.XXXXXX") || return 1
+      if command -v magick >/dev/null &&
+        timeout 20 magick "$f" -auto-orient -strip -define png:compression-level=1 "png:$tmp" 2>/dev/null; then
+        f=$tmp type=image/png
+      elif [[ ${f,,} == *.jpg || ${f,,} == *.jpeg ]]; then
+        type=image/jpeg  # no ImageMagick: as it came, which fewer apps paste
+      else
+        rm -f "$tmp"; return 1
+      fi ;;
+    *) return 1 ;;
+  esac
+  # wl-copy stays behind to hand the picture out. In a scope of its own, a restart of the
+  # receiver's service doesn't take the clipboard with it. It keeps its own copy of what it read.
+  systemd-run --user --scope --quiet --collect wl-copy --type "$type" < "$f" 2>/dev/null ||
+    wl-copy --type "$type" < "$f" 2>/dev/null
+  code=$?
+  [[ -n $tmp ]] && rm -f "$tmp"
+  return "$code"
+}
+if [[ $summary == "Received from"* && -f $file ]] && copy_picture "$file"; then
+  for ((i = ${#args[@]} - 1; i >= 0; i--)); do
+    [[ ${args[i]} == "$body" ]] && { args[i]="$body"$'\n'"Copied: paste it with Ctrl+V"; break; }
+  done
 fi
 set -- "${args[@]}"
 

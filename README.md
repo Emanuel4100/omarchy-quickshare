@@ -56,13 +56,15 @@ If you only run the first command, the bar icon says *"isn't set up yet"*. Click
 
 **Receive:** on the phone, open **Share → Quick Share**, pick this PC (its host name), then choose **Accept** on the PC. With Omarchy's own notifications, a received photo shows up as a thumbnail.
 
+A received picture also goes on the clipboard, so you can paste it into a chat or a document with **Ctrl+V** right away; the notification says *Copied*. Photos are pasted as PNG, turned upright, and without their EXIF data, so the phone's GPS position stays out of what you paste. The file in Downloads is left as it came. A GIF stays a GIF, so it keeps moving. This happens for one picture at a time; when several files come in together, nothing is copied. Right-click → **Copy received pictures** or `quickshare clipboard off` turns it off.
+
 **Send:** first put the phone on its Quick Share receive screen, visible to *Everyone*. Then click the bar icon, or select files in Nautilus and right-click → **Scripts → Send to phone (Quick Share)**. Accept on the phone; the PIN matches the one in the notification.
 
 | Bar icon | Action |
 |---|---|
 | Left click | Pick a recent file and send it; while sending, cancel |
 | Middle click | Open Downloads |
-| Right click | Menu: receiving on/off, fast Wi-Fi on/off, send a file, send the latest screenshot, open Downloads, trusted devices, check setup (and cancel, while sending) |
+| Right click | Menu: receiving on/off, fast Wi-Fi on/off, copy received pictures on/off, send a file, send the latest screenshot, open Downloads, trusted devices, check setup (and cancel, while sending) |
 
 The icon is an outline while receiving is off. It turns into a down arrow while a file comes in and an up arrow while one goes out, then shows a ✓ for a moment when the transfer is done. Hover it during a transfer for the progress, the speed and the link it runs over (Wi-Fi Direct or Bluetooth). Clicking the "Received from" notification opens the file.
 
@@ -74,6 +76,7 @@ quickshare receive on|off|toggle  # off during a transfer needs --force
 quickshare fast on|off
 quickshare audio 100|off           # headphones' lower bitrate: from which size, or never
 quickshare trust                  # list, or: trust add|remove "Emanuel's Tab S9+"
+quickshare clipboard on|off       # received pictures on the clipboard (on by default)
 quickshare menu                   # the right-click menu
 quickshare doctor                 # check the setup
 quickshare status                 # {"installed":…,"receiving":…,"fast":…,"sending":…}
@@ -136,11 +139,11 @@ Uninstalling turns off fast mode and receiving, removes the prompt routing, the 
 
 ## How it works
 
-quickshare-direct runs as a systemd user service and asks "accept this transfer?" with a notification that has Accept and Decline buttons. Omarchy's notification popups don't draw action buttons, so the question could never be answered. The installer puts [`bin/notify-send`](bin/notify-send) first on the receiver's `PATH`. That shim handles notifications three ways:
+quickshare-direct runs as a systemd user service and asks "accept this transfer?" with a notification that has Accept and Decline buttons. Omarchy's notification popups don't draw action buttons, so the question could never be answered. The installer puts [`bin/notify-send`](bin/notify-send) first on the receiver's `PATH`. That shim handles notifications in these ways:
 
 - A notification with several actions becomes an Omarchy picker menu. If the menu closes the moment it opens (another menu took its place), the shim asks once more, then falls back to a popup you click to accept.
 - A request from a [trusted device](#trusted-devices) is accepted right away.
-- A single-action notification (like "Show in folder") stays a normal toast that runs the action when clicked. For one received file, the click opens the file.
+- A single-action notification (like "Show in folder") stays a normal toast that runs the action when clicked. For one received file, the click opens the file. A received picture is put on the clipboard with `wl-copy` first, converted to PNG by ImageMagick (without it, a JPEG goes on as it is, which Chromium and Electron apps won't paste).
 - Everything else goes to the real `notify-send`.
 
 Each notification also gets the Quick Share icon, by its icon-theme name `omarchy-quickshare`. quickshare-direct asks for `network-wireless`, which most themes lack, so Omarchy's notifications would show no icon and [Omapager](https://github.com/omacom/omapager) a letter tile.

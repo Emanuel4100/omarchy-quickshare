@@ -12,6 +12,7 @@
 #   quickshare fast on|off         Wi-Fi Direct for transfers (the PC's Wi-Fi stays up if it can)
 #   quickshare audio [off|MB]      Bluetooth headphones drop to a lower bitrate for bigger transfers
 #   quickshare trust [add|remove NAME]  devices whose files are accepted without asking
+#   quickshare clipboard [on|off]  received pictures go on the clipboard, ready for Ctrl+V
 #   quickshare menu                everything above in an Omarchy menu (the bar's right click)
 #   quickshare doctor              check the setup and say how to fix what's missing
 set -uo pipefail
@@ -24,6 +25,8 @@ fast_dropin=/etc/systemd/system/quickshare-ap@.service.d/50-omarchy-fastlink.con
 hold_policy=/etc/dbus-1/system.d/zz-quickshare-hold-group.conf
 env_file=$HOME/.config/quickshare-direct/env
 trusted_file=$HOME/.config/quickshare-direct/trusted
+# "off" stops bin/notify-send from putting received pictures on the clipboard.
+clipboard_file=$HOME/.config/quickshare-direct/clipboard
 # Transfers from this size (MB) lower the headphones' bitrate ("off": never); see audio_guard.
 audio_file=$HOME/.config/quickshare-direct/audio
 audio_unit=quickshare-audio-guard.service
@@ -441,6 +444,17 @@ trust() {
   esac
 }
 
+clipboard_on() { [[ $(cat "$clipboard_file" 2>/dev/null) != off ]]; }
+
+set_clipboard() {
+  case ${1:-} in
+    on) rm -f "$clipboard_file"; echo "Received pictures go on the clipboard: paste them with Ctrl+V" ;;
+    off) mkdir -p "${clipboard_file%/*}"; echo off > "$clipboard_file"; echo "Received pictures stay in Downloads only" ;;
+    '') clipboard_on && echo on || echo off ;;
+    *) die "clipboard takes on or off" ;;
+  esac
+}
+
 # One line per part of the setup: ✓ fine, ! worth knowing, ✗ broken (with the fix). Exits 1 on any ✗.
 doctor() {
   local g='' y='' r='' n='' bad=0 v cc pid sta phy
@@ -487,6 +501,15 @@ doctor() {
     fail "Accept/Decline prompts can't be answered (Omarchy popups have no buttons)" "$here/install.sh"
   fi
   [[ -s $trusted_file ]] && pass "Accepted without asking: $(paste -sd ',' "$trusted_file" | sed 's/,/, /g')"
+  if ! clipboard_on; then
+    warn "Received pictures don't go on the clipboard (quickshare clipboard on)"
+  elif ! command -v wl-copy >/dev/null; then
+    fail "Received pictures can't go on the clipboard without wl-copy" "sudo pacman -S wl-clipboard"
+  elif ! command -v magick >/dev/null; then
+    warn "Received photos go on the clipboard as JPEG, which Chromium and Electron apps don't paste (sudo pacman -S imagemagick)"
+  else
+    pass "Received pictures go on the clipboard (Ctrl+V)"
+  fi
 
   [[ -f $HOME/.local/share/icons/hicolor/scalable/apps/omarchy-quickshare.svg ]] ||
     warn "Notifications show a letter instead of the Quick Share icon ($here/install.sh installs it)"
@@ -594,6 +617,8 @@ menu() {
   rows+=($'\U000f01da\tOpen Downloads')
   receiving && rows+=($'\U000f1514\tStop receiving')
   if fast; then rows+=($'\U000f140b\tFast Wi-Fi: on (turn off)'); else rows+=($'\U000f140b\tFast Wi-Fi: off (turn on)'); fi
+  if clipboard_on; then rows+=($'\U000f014c\tCopy received pictures: on (turn off)')
+  else rows+=($'\U000f014c\tCopy received pictures: off (turn on)'); fi
   rows+=($'\U000f0565\tTrusted devices…')
   rows+=($'\U000f04d9\tCheck setup')
   choice=$(printf '%s\n' "${rows[@]}" | omarchy-menu-select "Quick Share" -- --width 400) || exit 0
@@ -603,6 +628,8 @@ menu() {
     "Start receiving") set_receive on ;;
     "Fast Wi-Fi: on"*) set_fast off ;;
     "Fast Wi-Fi: off"*) set_fast on ;;
+    "Copy received pictures: on"*) set_clipboard off >/dev/null ;;
+    "Copy received pictures: off"*) set_clipboard on >/dev/null ;;
     "Send a file…") send ;;
     "Send latest screenshot") send "$shot" ;;
     "Open Downloads") xdg-open "$(downloads_dir)" >/dev/null 2>&1 & ;;
@@ -622,8 +649,9 @@ case ${1:-status} in
   audio-guard) audio_guard ;;
   audio-restore) audio_restore ;;
   trust) shift; trust "$@" ;;
+  clipboard) set_clipboard "${2:-}" ;;
   downloads) xdg-open "$(downloads_dir)" >/dev/null 2>&1 & ;;
   menu) menu ;;
   doctor) doctor ;;
-  *) sed -n '6,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '6,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
